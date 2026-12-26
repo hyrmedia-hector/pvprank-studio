@@ -227,15 +227,11 @@ fn run(command: Operation) -> Result<(), String> {
             write(&Library::open()?.save(&draft(&file)?, parent.as_deref())?)
         }
         Operation::History { id } => {
-            let revisions = Library::open()?.history()?;
+            let library = Library::open()?;
             if let Some(id) = id {
-                let revision = revisions
-                    .iter()
-                    .find(|r| r.id == id)
-                    .ok_or_else(|| format!("Unknown revision {id}."))?;
-                write(&revision.draft)
+                write(&library.revision(&id)?.draft)
             } else {
-                write(&revisions)
+                write(&library.history()?)
             }
         }
     }

@@ -154,6 +154,20 @@ impl Library {
             .transpose()
     }
 
+    pub fn revision(&self, id: &str) -> Result<Revision, String> {
+        let unknown = || format!("Unknown revision {id}.");
+        let id = parse_id(id).map_err(|_| unknown())?;
+        let mut stmt = self
+            .0
+            .prepare(
+                "SELECT id,parent,draft,created,digest,engine,method FROM revision WHERE id = ?1",
+            )
+            .map_err(error)?;
+        Self::revisions(stmt.query([id]).map_err(error)?)?
+            .pop()
+            .ok_or_else(unknown)
+    }
+
     pub fn history(&self) -> Result<Vec<Revision>, String> {
         let mut stmt = self.0.prepare(
             "SELECT id,parent,draft,created,digest,engine,method FROM revision ORDER BY id DESC",
@@ -211,6 +225,47 @@ mod tests {
         assert_eq!(rows[0].parent.as_ref(), Some(&parent));
         assert_eq!(rows[0].draft.shields, 2);
     }
+    #[test]
+    fn revision_lookup_requires_an_exact_saved_id() {
+        let db = Library::prepare(Connection::open_in_memory().unwrap()).unwrap();
+        let id = db.save(&Draft::default(), None).unwrap();
+        assert_eq!(id, "1");
+        assert_eq!(db.revision(&id).unwrap().draft, Draft::default());
+        for invalid in [
+            "",
+            "0",
+            "2",
+            "01",
+            "+1",
+            "-1",
+            " 1",
+            "1 ",
+            "1.0",
+            "1e0",
+            "abc",
+            "9223372036854775808",
+        ] {
+            assert_eq!(
+                db.revision(invalid).unwrap_err(),
+                format!("Unknown revision {invalid}.")
+            );
+        }
+    }
+
+    #[test]
+    fn revision_lookup_decodes_only_the_selected_row() {
+        let db = Library::prepare(Connection::open_in_memory().unwrap()).unwrap();
+        let valid = db.save(&Draft::default(), None).unwrap();
+        let damaged = db.save(&Draft::default(), None).unwrap();
+        db.0.execute("UPDATE revision SET draft = '{' WHERE id = ?1", [&damaged])
+            .unwrap();
+        assert_eq!(db.revision(&valid).unwrap().draft, Draft::default());
+        assert_eq!(
+            db.revision(&damaged).unwrap_err(),
+            db.history().unwrap_err()
+        );
+    }
+
     #[test]
     fn publication_links_stay_local_and_do_not_follow_a_copy() {
         let db = Library::prepare(Connection::open_in_memory().unwrap()).unwrap();
